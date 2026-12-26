@@ -1,0 +1,8 @@
+Package: com.rmmod.richmanlite.currency
+Name: 大富翁4Fun 货币修改插件
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: 大富翁4Fun Lite (v10.8) 货币修改器，支持修改大富翁币、元宝、局内现金、银行存款、点券，支持消费不减锁定与反盗版绕过。
+Maintainer: LocalWorkbench
+Author: LocalWorkbench
+Section: Tweaks

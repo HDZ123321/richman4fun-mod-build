@@ -1,0 +1,91 @@
+name: Build RichManCurrencyMod iOS Dylib
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'RichManCurrencyMod/**'
+      - '.github/workflows/build_richman_mod.yml'
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile RichManCurrencyMod.dylib (arm64 + universal)
+        run: |
+          chmod +x RichManCurrencyMod/build_ios.sh
+          ./RichManCurrencyMod/build_ios.sh
+
+      - name: Package Rootless & Rootful .deb
+        env:
+          COPYFILE_DISABLE: "1"
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, pathlib, shutil
+
+          root = pathlib.Path("RichManCurrencyMod")
+          out = root / "build"
+          dylib_uni = out / "RichManCurrencyMod.dylib"
+          plist = root / "RichManCurrencyMod.plist"
+
+          def make_deb(kind, arch, prefix_dir, deb_name):
+              stage = out / f"stage_{kind}"
+              if stage.exists():
+                  shutil.rmtree(stage)
+              (stage / "DEBIAN").mkdir(parents=True)
+              target_dir = stage / prefix_dir
+              target_dir.mkdir(parents=True)
+              shutil.copy2(dylib_uni, target_dir / "RichManCurrencyMod.dylib")
+              shutil.copy2(plist, target_dir / "RichManCurrencyMod.plist")
+              ctrl = (
+                  "Package: com.rmmod.richmanlite.currency\n"
+                  "Name: RichMan4Fun Currency & Unlock Mod\n"
+                  "Version: 1.1.0\n"
+                  f"Architecture: {arch}\n"
+                  "Description: RichMan4Fun Lite v10.8 floating ball mod: currency editor + one-tap unlock all chars/skins/maps/vehicles/cards/tools.\n"
+                  "Maintainer: LocalWorkbench\n"
+                  "Author: LocalWorkbench\n"
+                  "Section: Tweaks\n"
+              )
+              (stage / "DEBIAN" / "control").write_text(ctrl, encoding="utf-8")
+              # Build ar-format .deb without dpkg-deb (macOS native tar + ar)
+              ctrl_tar = out / f"control_{kind}.tar.gz"
+              data_tar = out / f"data_{kind}.tar.gz"
+              subprocess.check_call(["tar", "-czf", str(ctrl_tar), "-C", str(stage / "DEBIAN"), "."])
+              top_entry = prefix_dir.split("/")[0]
+              subprocess.check_call(["tar", "-czf", str(data_tar), "-C", str(stage), top_entry])
+              deb_bin = out / f"debian-binary_{kind}"
+              deb_bin.write_text("2.0\n", encoding="utf-8")
+              deb_path = out / deb_name
+              if deb_path.exists():
+                  deb_path.unlink()
+              # Rename entries for valid deb layout inside temp dir
+              tmp_ar = out / f"ar_{kind}"
+              if tmp_ar.exists():
+                  shutil.rmtree(tmp_ar)
+              tmp_ar.mkdir()
+              shutil.copy2(deb_bin, tmp_ar / "debian-binary")
+              shutil.copy2(ctrl_tar, tmp_ar / "control.tar.gz")
+              shutil.copy2(data_tar, tmp_ar / "data.tar.gz")
+              subprocess.check_call(
+                  ["ar", "rcs", str(deb_path.resolve()), "debian-binary", "control.tar.gz", "data.tar.gz"],
+                  cwd=str(tmp_ar),
+              )
+              print("Packaged:", deb_path, deb_path.stat().st_size)
+
+          make_deb("rootless", "iphoneos-arm64", "var/jb/Library/MobileSubstrate/DynamicLibraries", "RichManCurrencyMod_1.1.0_rootless.deb")
+          make_deb("rootful", "iphoneos-arm", "Library/MobileSubstrate/DynamicLibraries", "RichManCurrencyMod_1.1.0_rootful.deb")
+          PY
+
+      - name: Upload iOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: RichManCurrencyMod-iOS
+          path: |
+            RichManCurrencyMod/build/RichManCurrencyMod_arm64.dylib
+            RichManCurrencyMod/build/RichManCurrencyMod.dylib
+            RichManCurrencyMod/build/RichManCurrencyMod_1.1.0_rootless.deb
+            RichManCurrencyMod/build/RichManCurrencyMod_1.1.0_rootful.deb
+            RichManCurrencyMod/RichManCurrencyMod.plist
