@@ -54,6 +54,12 @@ static void (*orig_char_setCardPoint)(id, SEL, int) = NULL;
 static void (*orig_char_addMoney)(id, SEL, long long) = NULL;
 static void (*orig_char_addBank)(id, SEL, long long) = NULL;
 
+static id (*orig_xibname)(id, SEL) = NULL;
+static BOOL (*orig_didFinishLaunching)(id, SEL, id, id) = NULL;
+static void (*orig_rvc_viewDidLoad)(id, SEL) = NULL;
+static void (*orig_viewBase_viewDidLoad)(id, SEL) = NULL;
+static void (*orig_littleGame_viewDidLoad)(id, SEL) = NULL;
+
 static int (*orig_ownedMap_arg)(id, SEL, int) = NULL;
 static int (*orig_ownedChar_arg)(id, SEL, int) = NULL;
 static int (*orig_ownedSuit_arg)(id, SEL, id) = NULL;
@@ -532,6 +538,88 @@ static int hooked_ownedTool_arg(id self, SEL _cmd, id toolKey) {
     return orig_ownedTool_arg ? orig_ownedTool_arg(self, _cmd, toolKey) : 0;
 }
 
+#pragma mark - iPad 全面屏适配与状态栏隐藏 Hook
+
+static CGRect rm_landscape_screen_bounds(void) {
+    CGRect b = [UIScreen mainScreen].bounds;
+    CGFloat w = MAX(b.size.width, b.size.height);
+    CGFloat h = MIN(b.size.width, b.size.height);
+    return CGRectMake(0, 0, w, h);
+}
+
+static id hooked_xibname(id self, SEL _cmd) {
+    NSString *name = orig_xibname ? (NSString *)orig_xibname(self, _cmd) : nil;
+    if ([name isKindOfClass:[NSString class]] && name.length > 0) {
+        if ([[NSBundle mainBundle] pathForResource:name ofType:@"nib"] != nil) {
+            return name;
+        }
+    }
+    // 若未来机型返回了包内未收录的 View_iPad_XXXX，自动回退到存在的 View_iPad 防止崩溃
+    if ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+        if ([[NSBundle mainBundle] pathForResource:@"View_iPad" ofType:@"nib"] != nil) {
+            return @"View_iPad";
+        }
+    }
+    return name ?: @"View";
+}
+
+static BOOL hooked_didFinishLaunching(id self, SEL _cmd, id application, id launchOptions) {
+    CGRect fullBounds = rm_landscape_screen_bounds();
+    UIWindow *win = rm_call_id(self, NSSelectorFromString(@"window"));
+    if ([win isKindOfClass:[UIWindow class]]) {
+        win.frame = fullBounds;
+    }
+    BOOL ret = orig_didFinishLaunching ? orig_didFinishLaunching(self, _cmd, application, launchOptions) : YES;
+    win = rm_call_id(self, NSSelectorFromString(@"window"));
+    if ([win isKindOfClass:[UIWindow class]]) {
+        win.frame = fullBounds;
+        win.backgroundColor = [UIColor blackColor];
+        UIViewController *rvc = win.rootViewController;
+        if (rvc && rvc.view) {
+            rvc.view.frame = win.bounds;
+            rvc.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        }
+    }
+    return ret;
+}
+
+static void rm_fit_vc_view_to_fullscreen(id vc) {
+    if (![vc isKindOfClass:[UIViewController class]]) return;
+    UIView *v = [(UIViewController *)vc view];
+    if (!v) return;
+    CGRect fullBounds = rm_landscape_screen_bounds();
+    v.frame = fullBounds;
+    v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+}
+
+static void hooked_rvc_viewDidLoad(id self, SEL _cmd) {
+    rm_fit_vc_view_to_fullscreen(self);
+    if (orig_rvc_viewDidLoad) orig_rvc_viewDidLoad(self, _cmd);
+    rm_fit_vc_view_to_fullscreen(self);
+}
+
+static void hooked_viewBase_viewDidLoad(id self, SEL _cmd) {
+    rm_fit_vc_view_to_fullscreen(self);
+    if (orig_viewBase_viewDidLoad) orig_viewBase_viewDidLoad(self, _cmd);
+}
+
+static void hooked_littleGame_viewDidLoad(id self, SEL _cmd) {
+    rm_fit_vc_view_to_fullscreen(self);
+    if (orig_littleGame_viewDidLoad) orig_littleGame_viewDidLoad(self, _cmd);
+}
+
+static BOOL hooked_return_yes(id self, SEL _cmd) {
+    (void)self; (void)_cmd;
+    return YES;
+}
+
+static void rm_add_or_replace_bool_method(Class cls, SEL sel, IMP imp) {
+    if (!cls || !sel || !imp) return;
+    if (!class_addMethod(cls, sel, imp, "B16@0:8")) {
+        rm_replace_method(cls, sel, imp, NULL);
+    }
+}
+
 #pragma mark - 反盗版/重签检测绕过
 
 static void hooked_noop_void(id self, SEL _cmd) {
@@ -544,11 +632,29 @@ static BOOL hooked_return_no(id self, SEL _cmd) {
 }
 
 static void rm_install_hooks(void) {
-    // 1. 绕过反盗版/完整性检测
+    // 1. 绕过反盗版/完整性检测 + iPad 全屏适配与防缺失 NIB 崩溃兜底
     Class appDelCls = objc_getClass("iGameRichAppDelegate");
     if (appDelCls) {
         rm_replace_method(appDelCls, NSSelectorFromString(@"checkIsPiracy"), (IMP)hooked_noop_void, NULL);
         rm_replace_method(appDelCls, NSSelectorFromString(@"doPiracyAct"), (IMP)hooked_noop_void, NULL);
+        rm_replace_method(object_getClass(appDelCls), NSSelectorFromString(@"xibname"), (IMP)hooked_xibname, (IMP *)&orig_xibname);
+        rm_replace_method(appDelCls, NSSelectorFromString(@"application:didFinishLaunchingWithOptions:"), (IMP)hooked_didFinishLaunching, (IMP *)&orig_didFinishLaunching);
+    }
+    Class rvcCls = objc_getClass("RootViewController");
+    if (rvcCls) {
+        rm_replace_method(rvcCls, NSSelectorFromString(@"viewDidLoad"), (IMP)hooked_rvc_viewDidLoad, (IMP *)&orig_rvc_viewDidLoad);
+        rm_add_or_replace_bool_method(rvcCls, NSSelectorFromString(@"prefersStatusBarHidden"), (IMP)hooked_return_yes);
+        rm_add_or_replace_bool_method(rvcCls, NSSelectorFromString(@"prefersHomeIndicatorAutoHidden"), (IMP)hooked_return_yes);
+    }
+    Class viewBaseCls = objc_getClass("ViewBase");
+    if (viewBaseCls) {
+        rm_replace_method(viewBaseCls, NSSelectorFromString(@"viewDidLoad"), (IMP)hooked_viewBase_viewDidLoad, (IMP *)&orig_viewBase_viewDidLoad);
+        rm_add_or_replace_bool_method(viewBaseCls, NSSelectorFromString(@"prefersStatusBarHidden"), (IMP)hooked_return_yes);
+        rm_add_or_replace_bool_method(viewBaseCls, NSSelectorFromString(@"prefersHomeIndicatorAutoHidden"), (IMP)hooked_return_yes);
+    }
+    Class littleGameCls = objc_getClass("LittleGameBase");
+    if (littleGameCls) {
+        rm_replace_method(littleGameCls, NSSelectorFromString(@"viewDidLoad"), (IMP)hooked_littleGame_viewDidLoad, (IMP *)&orig_littleGame_viewDidLoad);
     }
     Class secCls = objc_getClass("SecHelper");
     if (secCls) {
@@ -640,9 +746,13 @@ static UIWindow *rm_active_key_window(void) {
         if (!win) return;
 
         if (!self.floatButton) {
+            BOOL isPad = ([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad);
+            CGFloat sz = isPad ? 56.0 : 50.0;
+            CGFloat startX = MAX(12.0, win.bounds.size.width - sz - 10.0);
+            CGFloat startY = MAX(64.0, win.bounds.size.height * 0.62);
             UIButton *btn = [UIButton buttonWithType:UIButtonTypeCustom];
-            btn.frame = CGRectMake(12, 84, 52, 52);
-            btn.layer.cornerRadius = 26.0;
+            btn.frame = CGRectMake(startX, startY, sz, sz);
+            btn.layer.cornerRadius = sz * 0.5;
             btn.layer.borderWidth = 1.8;
             btn.layer.borderColor = [UIColor colorWithRed:1.0 green:0.84 blue:0.25 alpha:0.95].CGColor;
             btn.backgroundColor = [UIColor colorWithRed:0.10 green:0.12 blue:0.18 alpha:0.84];
@@ -653,7 +763,7 @@ static UIWindow *rm_active_key_window(void) {
             btn.alpha = 0.78;
             [btn setTitle:@"助手" forState:UIControlStateNormal];
             [btn setTitleColor:[UIColor colorWithRed:1.0 green:0.88 blue:0.35 alpha:1.0] forState:UIControlStateNormal];
-            btn.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+            btn.titleLabel.font = [UIFont boldSystemFontOfSize:isPad ? 15 : 14];
             [btn addTarget:self action:@selector(onTapFloatButton) forControlEvents:UIControlEventTouchUpInside];
 
             UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(onPanFloatButton:)];
@@ -861,8 +971,8 @@ static UIWindow *rm_active_key_window(void) {
     bgTap.cancelsTouchesInView = NO;
     [overlay addGestureRecognizer:bgTap];
 
-    CGFloat cardW = MIN(380.0, win.bounds.size.width - 28.0);
-    CGFloat cardH = MIN(495.0, win.bounds.size.height - 20.0);
+    CGFloat cardW = MIN(([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad) ? 430.0 : 380.0, win.bounds.size.width - 28.0);
+    CGFloat cardH = MIN(520.0, win.bounds.size.height - 20.0);
 
     UIView *card = [[UIView alloc] init];
     card.translatesAutoresizingMaskIntoConstraints = NO;
