@@ -8,7 +8,7 @@ TWEAK_NAME = RichManCurrencyMod
 
 RichManCurrencyMod_FILES = src/RichManCurrencyMod.m
 RichManCurrencyMod_CFLAGS = -fobjc-arc -O2 -Wall
-RichManCurrencyMod_FRAMEWORKS = Foundation UIKit
+RichManCurrencyMod_FRAMEWORKS = Foundation UIKit CoreGraphics QuartzCore
 RichManCurrencyMod_EXTRA_FRAMEWORKS =
 
 include $(THEOS_MAKE_PATH)/tweak.mk

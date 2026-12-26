@@ -29,7 +29,8 @@ COMMON_FLAGS=(
   -dynamiclib
   -framework Foundation
   -framework UIKit
-  -lobjc
+  -framework CoreGraphics
+  -framework QuartzCore
 )
 
 echo "[*] Building arm64 slice..."
